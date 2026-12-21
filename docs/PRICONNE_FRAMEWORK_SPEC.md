@@ -1,27 +1,39 @@
-# XUAT-for-Priconne — Blueprint & Catatan Sandbox
+# XUAT-for-Priconne — Blueprint & Kerangka Kerja Sandbox
 
-Dokumen ini mencatat visi, inventaris ekosistem saat ini, keputusan ruang lingkup, analisis masalah teknis (termasuk 4 metode image swap), dan roadmap pembangunan framework terjemahan khusus **Princess Connect! Re:Dive (JP 64-bit IL2CPP)**.
+Dokumen ini adalah sumber acuan utama (tersinkron di `master`, `priconne/sandbox`, dan koordinasi `ImaterialC/A`) yang mencatat visi, inventaris ekosistem saat ini, prioritas darurat **`PrincessRedirector.dll`**, keputusan ruang lingkup pemangkasan, analisis 4 metode image swap, kendala `RedirectedResources`, arsitektur 3-layer, dan roadmap pembangunan framework terjemahan khusus **Princess Connect! Re:Dive (JP 64-bit IL2CPP)**.
 
-Repo `ImaterialC/XUAT-for-Priconne` difungsikan sebagai **sandbox pengembangan & uji coba framework**, terpisah dari repo distribusi dan korpus terjemahan [`ImaterialC/PriconneRe-TL`](https://github.com/ImaterialC/PriconneRe-TL).
+Repo `ImaterialC/XUAT-for-Priconne` (branch kerja aktif: **`priconne/sandbox`**) difungsikan sebagai **sandbox pengembangan & uji coba framework**, terpisah dari repo distribusi dan korpus terjemahan [`ImaterialC/PriconneRe-TL`](https://github.com/ImaterialC/PriconneRe-TL).
 
 ---
 
-## 1. Tujuan Utama
+## 0. Misi Darurat (Prioritas #1 Saat Ini): Audit IL & Pembuatan `PrincessRedirector.dll` Baru
+
+- **Masalah mendesak:** `PrincessRedirector.dll` (`12,800 B`, tanpa source code, commit baseline `ImaterialC/PriconneRe-TL@a0c905458c3fd58ac8f047494e950ef563ea257b`, blob `d2cc0b59266649f904600301ef55e297a2d5902a`) saat ini **hanya mencakup `storydata`**, padahal ada aset-aset lain yang perlu di-swap segera. Selain itu, perilakunya yang kaku (flat folder & sensitif penamaan) dan ketiadaan source code membuatnya tidak bisa diperluas atau diperbaiki saat patch game berubah.
+- **Urutan eksekusi Prioritas 0 (diangkat mendahului Fase 1 penuh):**
+  1. **P0-A — Audit IL Statis `PrincessRedirector.dll` (Tier 3 / Chores Agent):** Bongkar PE/CLI metadata, Harmony patch, referensi tipe/method ke `Assembly-CSharp.dll` dan `XUnity.ResourceRedirector.dll`, logika resolusi path `RedirectedResources`, serta batasan yang menguncinya hanya ke `storydata`. Laporan disimpan di `ImaterialC/A/XUAT-for-Priconne/Reports/2026-12-21_PrincessRedirector_IL_Audit.md`.
+  2. **P0-B — Kunci Daftar Target Aset Tambahan (Input Maintainer):** Konfirmasi kategori/path aset non-`storydata` apa saja yang ingin di-swap (beserta contoh nama bundle/path asli di klien/CDN) agar desain redirector baru tidak meleset.
+  3. **P0-C — Desain & Implementasi `PrincessRedirector` Baru (Tier 4 / Smart Agent, `Plan` → Build di `priconne/sandbox`):** Tulis ulang sebagai modul open-source yang kompatibel 100% dengan `storydata_*.unity3d` eksisting (Zero-Breaking), mendukung target aset baru secara fleksibel, menambahkan diagnosa/health-check saat startup, dan tetap aman terhadap skrip/struktur lama.
+
+---
+
+## 1. Tujuan Utama Framework
 
 1. **Tahan terhadap update game:** Menghilangkan ketergantungan pada DLL hasil modifikasi tanpa source code dan mengisolasi seluruh hook internal `Elements.*` agar perubahan patch Cygames mudah didiagnosis dan diperbaiki dalam hitungan menit.
 2. **Sesuai ekosistem Priconne:** Membuang target/loader yang tidak relevan dengan Priconne JP 64-bit IL2CPP, sambil **mempertahankan** fitur yang benar-benar dipakai pengguna (termasuk dukungan MTL).
 3. **Mudah diaudit (Observability-first):** Menyediakan diagnostik bawaan untuk melacak status hook saat startup serta menelusuri alur transformasi teks/aset dan rule mana yang menang saat runtime (mengurangi kebutuhan bongkar CIL manual).
 4. **Menyatukan dan memodernisasi sistem Image Swap:** Menyelesaikan bug hash bergantung vendor GPU, masalah tekstur tidak ter-dump, glitch tekstur besar, dan kolisi nama agar mekanisme fallback ad-hoc dapat digantikan secara bersih.
+5. **Kompatibilitas penuh dengan struktur aset & skrip eksisting:** Perubahan di framework tidak boleh merusak struktur file atau skrip eksternal yang sudah berjalan di `PriconneRe-TL`.
 
 ---
 
-## 2. Strategi Repository
+## 2. Strategi Repository & Branch
 
-- **`ImaterialC/XUAT-for-Priconne` (Sandbox & Source Framework):**
-  - Tempat seluruh eksperimen, pemangkasan project, penulisan ulang plugin fixup/redirector/image-swap, unit test, dan build CI.
-  - Berbasis fork resmi `XUnity.AutoTranslator` (`5.6.4`).
-  - Saat mulai mengubah kode C# inti, gunakan branch kerja (mis. `priconne/sandbox` atau `priconne/v1`) agar `master` tetap bersih bila sewaktu-waktu perlu menarik perbaikan dari upstream.
-- **`ImaterialC/PriconneRe-TL` (Distribusi & Korpus):**
+- **`ImaterialC/XUAT-for-Priconne`:**
+  - `master`: Basis bersih fork upstream `XUnity.AutoTranslator` (`5.6.4`) + dokumen blueprint ini agar mudah menarik perbaikan upstream bila diperlukan.
+  - **`priconne/sandbox`**: Branch kerja aktif untuk eksperimen, pemangkasan project, pembangunan `PrincessRedirector` baru, penulisan ulang fixup/image-swap, unit test, dan build CI.
+- **`ImaterialC/A` (`main`):**
+  - Sumber kebenaran koordinasi multi-AI (`XUAT-for-Priconne/Plans/`, `Reports/`, `Reviews/`, `Handovers/`, `Comms/`).
+- **`ImaterialC/PriconneRe-TL` (`master`):**
   - Tetap bersih sebagai repo distribusi patch, korpus teks/tekstur/story, dan pipeline CI glossary/Mimi.
   - Hanya menerima artefak DLL hasil build dari `XUAT-for-Priconne` setelah teruji stabil di klien game.
 
@@ -47,14 +59,14 @@ Repo `ImaterialC/XUAT-for-Priconne` difungsikan sebagai **sandbox pengembangan &
 
 ### 3.2 Inventaris Binary di `PriconneRe-TL` & Status Audit
 
-| Komponen | Lokasi di `PriconneRe-TL` | Status Audit IL | Rencana Migrasi |
+| Komponen | Lokasi di `PriconneRe-TL` | Status Audit IL | Prioritas & Rencana Migrasi |
 | :--- | :--- | :--- | :--- |
+| **`PrincessRedirector.dll`** (`12,800 B`) | `plugins/` | **DARURAT — Belum diaudit IL** | **P0 (SEGERA):** Audit IL dulu, lalu tulis ulang untuk mendukung `storydata` + aset lain (tetap kompatibel penuh dengan flat-folder eksisting) |
 | `XUnity.AutoTranslator.*` (`5.6.1.0`) | `plugins/XUnity.AutoTranslator/` | Core `5.6.1.0` terverifikasi sebagian (`M-SKILL-01`) | Diganti build resmi dari `XUAT-for-Priconne` (`5.6.4+`) |
 | `XUnity.ResourceRedirector.*` | `plugins/XUnity.ResourceRedirector/` | Upstream | Diganti build dari `XUAT-for-Priconne` |
 | `PriconneTLFixup.dll` (`1.7.0.0`) | `plugins/` | **Sudah diaudit IL** (`README_PLUGINS_RUNTIME.md`) | Dipecah ke **Core Pipeline** (color-code repair, trim, toggle) & **GameAdapter** (skill popup, skill bubble, monster detail, `TextMesh` wrap, story/title newline) |
 | `PriconneSkillTLFixup.dll` (`1.3.0.0`) | `plugins/` | **Sudah diaudit IL** (`README_PLUGINS_RUNTIME.md` & `M-SKILL-01`) | Diserap langsung ke **Core** (pre-lookup normalizer deterministik pengganti nested call, token resolver `{playername}` resmi, null-check langsung di `ResizeUI`) |
-| `PrincessRedirector.dll` | `plugins/` | **Belum diaudit IL** | Audit IL dulu, lalu integrasikan untuk redirect `storydata_*.unity3d` & `Font/*.unity3d` |
-| `AlphaSwap.dll` + `local.alphaswap.cfg` | `plugins/` & `config/` | **Belum diaudit IL** | Audit IL dulu; target jangka panjang dipensiunkan setelah sistem hash & dump tekstur di Core diperbaiki (lihat Bagian 5) |
+| `AlphaSwap.dll` + `local.alphaswap.cfg` | `plugins/` & `config/` | **Belum diaudit IL** | Audit IL setelah P0; target jangka panjang dipensiunkan setelah sistem hash & dump tekstur di Core diperbaiki (lihat Bagian 5) |
 | `AssetsTools.NET.dll` + `classdata.tpk` | `plugins/` | **Belum diaudit pemanggilnya** | Identifikasi pemanggil (atlas/bundle tooling), kelola versi dan update `classdata.tpk` secara eksplisit |
 | `PrincessDumper.dll` | `core/` | **Belum diaudit IL** | Audit fungsinya terhadap BepInEx 6 IL2CPP modern |
 | `IMGUIModule.Il2Cpp.CoreCLR.Patcher.dll` & `Initializer.Preloader.dll` | `patchers/` | **Belum diaudit IL** | Audit kebutuhan dan kompatibilitasnya pada BepInEx 6 |
@@ -91,9 +103,9 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
 
 1. **Nama + Hash (XUAT standar):**
    - Cocok untuk tekstur tunggal yang unik, tetapi bergantung pada proses dump/hash dari runtime XUAT.
-2. **Nama sama + File Size / Image Data Hash (XUAT fallback):**
-   - **Masalah diketahui:** Lambat (sesuai manual resmi XUAT) dan **buggy lintas GPU** — hash yang dihasilkan berbeda antara **NVIDIA, AMD Radeon, dan Intel**. Akibatnya tekstur terjemahan yang dibuat di GPU NVIDIA bisa gagal cocok di GPU AMD/Intel.
-   - **Hipotesis akar penyebab teknis (untuk diverifikasi di kode `XUAT`):** Strategi `FromImageData` standar XUAT membaca piksel balik dari GPU (`RenderTexture` + `Graphics.Blit` + `ReadPixels`). Dekompresi tekstur terkompresi (DXT/BC) dan pembulatan warna di driver GPU berbeda tipis antar vendor, sehingga byte hasil readback dan hash-nya ikut berubah.
+2. **Nama sama + File Size / Image Data Hash (`FromImageData`):**
+   - **Masalah diketahui:** Lambat (sesuai manual resmi XUAT) dan **buggy lintas GPU** — hash yang dihasilkan berbeda antara **NVIDIA, AMD Radeon, dan Intel**. Akibatnya tekstur terjemahan yang dibuat di GPU NVIDIA gagal cocok penuh di GPU AMD/Intel.
+   - **Terverifikasi di kode upstream (`ComponentExtensions.cs` & `TextureTranslationInfo.cs`):** Saat strategi `TextureHashGenerationStrategy.FromImageData` aktif, XUAT memanggil `texture.GetTextureData()` yang membuat `Texture2D` sementara, membaca piksel balik dari GPU via `texture2d.ReadPixels(...)`, lalu meng-encode ke PNG via `EncodeToPNGEx(texture2d)` sebelum di-hash. Karena dekompresi tekstur terkompresi (DXT/BC) dan pembulatan kanal warna berbeda tipis antar driver GPU, output `ReadPixels` → PNG dan hash-nya ikut berubah antar vendor GPU.
 3. **Atlas Splitting (per-sprite replacement):**
    - Diperlukan karena setiap kali Cygames memperbarui atlas, koordinat masing-masing potongan sprite di dalam tekstur atlas diacak ulang.
    - Mengganti gambar per potongan sprite (mengacu metadata sprite seperti `Other/atlases/*.json` / `AtlasToolsDelta`) membuat terjemahan atlas lama tetap berfungsi tanpa merusak sprite lain.
@@ -109,7 +121,23 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
 
 ---
 
-## 6. Arsitektur 3-Layer Target
+## 6. Catatan & Kendala `RedirectedResources` (Story & AssetBundle Swap)
+
+- **Kondisi saat ini di `PriconneRe-TL`:**
+  - Seluruh berkas bundle story terjemahan (`storydata_2009099.unity3d`, dll.) diletakkan **flat dalam satu folder** (`BepInEx/Translation/en/RedirectedResources/`), sementara file asli di struktur game/CDN adalah `2009099.unity3d` di dalam folder `storydata` (dengan nama bundle flat `storydata_2009099.unity3d`).
+  - `PrincessRedirector.dll` saat ini **hanya mencakup `storydata`**, **tidak bisa membaca subfolder**, dan sangat sensitif terhadap penamaan persis. Akibatnya ribuan file menumpuk di satu folder seperti raw CDN dan menyulitkan audit manual (saat ini dibantu secara manual lewat file `!!Index.md`), serta menghalangi swap aset kategori lain.
+- **Hasil pengecekan awal di kode XUAT (`AssetLoadedContextExtensions.cs`):**
+  - Subsistem `XUnity.AutoTranslator.Plugin.Core/AssetRedirection` bawaan XUAT sebenarnya menggabungkan `Settings.RedirectedResourcesPath` dengan `parentDirectory` dan `context.GetUniqueFileSystemAssetPath(asset)`. Keterbatasan `storydata`-only dan flat-folder berasal dari logika khusus `PrincessRedirector.dll` (menunggu konfirmasi P0-A IL audit).
+- **Aturan keselamatan (Zero-Breaking Policy):**
+  - **Jangan merusak skrip atau struktur lama.** Dukungan struktur flat `RedirectedResources/<nama_bundle>.unity3d` dan pemakaian `!!Index.md` harus tetap bekerja 100% apa adanya.
+  - **Target `PrincessRedirector` baru (P0-C):**
+    1. Mendukung **`storydata` + kategori aset tambahan** yang dibutuhkan (akan dikunci setelah P0-A & P0-B).
+    2. Mendukung indeks startup rekursif **opsional (opt-in & backwards-compatible)** untuk subfolder agar audit lebih bersih tanpa merusak skrip lama, dengan deteksi keras bila ada nama bundle duplikat.
+    3. Menyediakan log diagnostik (startup health report & trace opt-in saat asset bundle dimuat/di-redirect/di-skip).
+
+---
+
+## 7. Arsitektur 3-Layer Target
 
 1. **`PriconneTL.Core` (Slim XUAT Engine — `.NET 6` / BepInEx 6 IL2CPP)**
    - Pipeline teks deterministik: `NormalizeInput` → `Lookup (Exact / Scoped Regex / Global Regex)` → `TokenExpand ({playername})` → `PostProcess (color-code repair, trim)` → `SafeResizeUI`.
@@ -117,25 +145,29 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
    - Engine Image Swap terpadu: Deterministik Hash (GPU-independent & offline-reproducible) + Atlas Sprite Patcher + Safe Large-Texture Loader.
    - Tetap mendukung seluruh `Translators/*` (MTL).
 2. **`PriconneTL.GameAdapter` (Isolasi Hook `Elements.*`)**
-   - Satu tempat khusus untuk semua integrasi `Assembly-CSharp` Priconne (Skill Popup, Skill Bubble, Monster Detail, PlayerName hook, Story/Font Redirector, Texture/Atlas hook).
+   - Satu tempat khusus untuk semua integrasi `Assembly-CSharp` Priconne (Asset/Bundle Redirector, Skill Popup, Skill Bubble, Monster Detail, PlayerName hook, Texture/Atlas hook).
    - **Registrasi defensif per modul:** Jika update Cygames mengubah 1 signature method, hanya modul terkait yang masuk status `DEGRADED` sementara modul terjemahan lainnya tetap hidup.
 3. **`PriconneTL.Diagnostics` (Audit Bug Built-In)**
-   - **Startup Health Report:** Mencatat versi game, versi Unity, hash assembly, dan status setiap modul/hook (`OK` / `MISSING_TYPE` / `SIGNATURE_MISMATCH` / `DEGRADED`).
-   - **Opt-In Runtime Tracer:** Melacak `GameObjectPath` → `RawText` → `NormalizedKey` → `CacheHit/Miss` → `WinningRule (File:Baris)` → `Sumber (Lokal vs MTL)` → `FinalOutput`, serta pelacakan tekstur (nama, ukuran, format, hash, status swap/alasan skip).
-   - **Unit Test CI:** Menguji normalisasi, prioritas regex, perbaikan tag warna, dan hashing tekstur offline secara otomatis via `dotnet test`.
+   - **Startup Health Report:** Mencatat versi game, versi Unity, hash assembly, status setiap modul/hook (`OK` / `MISSING_TYPE` / `SIGNATURE_MISMATCH` / `DEGRADED`), serta deteksi konflik/duplikat di `RedirectedResources` dan kamus.
+   - **Opt-In Runtime Tracer:** Melacak `GameObjectPath` → `RawText` → `NormalizedKey` → `CacheHit/Miss` → `WinningRule (File:Baris)` → `Sumber (Lokal vs MTL)` → `FinalOutput`, serta pelacakan tekstur & asset redirection.
+   - **Unit Test CI:** Menguji normalisasi, prioritas regex, perbaikan tag warna, resolusi path redirector, dan hashing tekstur offline secara otomatis via `dotnet test`.
 
 ---
 
-## 7. Roadmap Bertahap
+## 8. Roadmap Bertahap (Direvisi dengan Prioritas Darurat P0)
 
-- **Fase 0 — Audit IL Sisa Binary & Investigasi Texture Hashing:**
-  - Audit IL `PrincessRedirector.dll`, `AlphaSwap.dll`, `PrincessDumper.dll`, `Initializer.Preloader.dll`, dan pemanggil `AssetsTools.NET.dll`.
-  - Cek kode hashing tekstur di `XUnity.AutoTranslator.Plugin.Core` & `XUnity.TextureHashGenerator` untuk merancang metode hash lintas-GPU yang bisa direproduksi dari CDN.
-- **Fase 1 — Pemangkasan Solution & Build Hijau di `XUAT-for-Priconne`:**
-  - Buat branch kerja di `XUAT-for-Priconne`, pangkas target non-IL2CPP, pertahankan `Translators/*`, siapkan build CI `.NET 6` + unit test.
+- **Prioritas 0 (DARURAT — AKTIF SEKARANG) — Audit IL & `PrincessRedirector` Baru:**
+  - `P0-A`: Audit IL statis `PrincessRedirector.dll` + verifikasi target hook di `Assembly-CSharp.dll` (`Tier 3 / Chores Agent`).
+  - `P0-B`: Kunci daftar kategori aset non-`storydata` yang ingin di-swap.
+  - `P0-C`: Desain (`Plan` mode, `Tier 4 / Smart Agent`) & implementasi `PrincessRedirector` baru di `priconne/sandbox`, uji nyata di game (`storydata` lama + aset baru).
+- **Fase 0B — Audit IL Sisa Binary & Investigasi Texture Hashing:**
+  - Audit IL `AlphaSwap.dll`, `PrincessDumper.dll`, `Initializer.Preloader.dll`, `IMGUIModule.Il2Cpp.CoreCLR.Patcher.dll`, dan pemanggil `AssetsTools.NET.dll`.
+  - Bedah `ImageHooks.cs`, `ComponentExtensions.cs`, dan `XUnity.TextureHashGenerator` untuk merancang metode hash lintas-GPU yang bisa direproduksi offline dari CDN.
+- **Fase 1 — Pemangkasan Solution & Build Hijau di `XUAT-for-Priconne` (`priconne/sandbox`):**
+  - Pangkas target non-IL2CPP, pertahankan `Translators/*`, siapkan build CI `.NET 6` + unit test.
 - **Fase 2 — Migrasi `PriconneTLFixup` & `PriconneSkillTLFixup` + Diagnostics:**
   - Implementasi Core Pipeline + GameAdapter + Startup Health Report + Tracer, lalu uji langsung di game tanpa kedua DLL lama.
-- **Fase 3 — Sistem Image Swap Terpadu & Redirector:**
-  - Implementasi GPU-independent/CDN-compatible texture identity, atlas sprite patcher, perbaikan dump/swap tekstur besar, dan modul redirect story/font. Uji untuk memensiunkan `PrincessRedirector.dll` dan `AlphaSwap.dll`.
+- **Fase 3 — Sistem Image Swap Terpadu:**
+  - Implementasi GPU-independent/CDN-compatible texture identity, atlas sprite patcher, perbaikan dump/swap tekstur besar. Uji untuk memensiunkan `AlphaSwap.dll`.
 - **Fase 4 — Integrasi Rilis ke `PriconneRe-TL`:**
   - Cutover artefak DLL teruji ke `PriconneRe-TL` disertai alur perbaikan cepat pasca-update game.
