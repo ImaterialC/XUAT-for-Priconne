@@ -1,6 +1,6 @@
 # XUAT-for-Priconne — Blueprint & Kerangka Kerja Sandbox
 
-Dokumen ini adalah sumber acuan utama yang tersinkron di `ImaterialC/XUAT-for-Priconne` (`master` dan `priconne/sandbox`). Dokumen ini mencatat visi, kebijakan penyimpanan dokumen permanen, inventaris ekosistem saat ini, prioritas darurat **`PrincessRedirector.dll`** (termasuk target **`lipsyncothers2_assetmanifest`**), keputusan ruang lingkup pemangkasan, analisis 4 metode image swap, kendala `RedirectedResources`, arsitektur 3-layer, dan roadmap pembangunan framework terjemahan khusus **Princess Connect! Re:Dive (JP 64-bit IL2CPP)**.
+Dokumen ini adalah sumber acuan utama yang tersinkron di `ImaterialC/XUAT-for-Priconne` (`master` dan `priconne/sandbox`). Dokumen ini mencatat visi, kebijakan penyimpanan dokumen permanen, inventaris ekosistem saat ini, prioritas darurat **`PrincessRedirector.dll`** (termasuk target **`lipsyncothers2_assetmanifest`**), keputusan ruang lingkup pemangkasan, analisis 4 metode image swap, kendala & kebijakan subfolder `RedirectedResources`, arsitektur 3-layer, dan roadmap pembangunan framework terjemahan khusus **Princess Connect! Re:Dive (JP 64-bit IL2CPP)**.
 
 Repo `ImaterialC/XUAT-for-Priconne` (branch kerja aktif: **`priconne/sandbox`**) difungsikan sebagai **sandbox pengembangan & uji coba framework**, terpisah dari repo distribusi dan korpus terjemahan `ImaterialC/PriconneRe-TL`.
 
@@ -19,24 +19,24 @@ Repo `ImaterialC/XUAT-for-Priconne` (branch kerja aktif: **`priconne/sandbox`**)
 
 ### 1.1 Hasil Audit IL Statis `PrincessRedirector.dll` (P0-A — SELESAI)
 - **Laporan lengkap permanen:**
-  - `ImaterialC/PriconneRe-TL` (`master` @ `37d0859cdc187ec70a6c05fd9f91eb1e00d3bd93`): `src/BepInEx/plugins/2026-12-21_PrincessRedirector_IL_Audit.md`
-  - `ImaterialC/XUAT-for-Priconne` (`master` @ `9a2b1c647a813f4e46c686f71f23eb3a8bcd7681` / `priconne/sandbox` @ `7ebece6766ee72d695b3f1faee40aeec10a3a6a2`): `docs/audits/2026-12-21_PrincessRedirector_IL_Audit.md`
+  - `ImaterialC/PriconneRe-TL` (`master` @ `02d224adec8900d6fce7840e304c20439d6e0df9`): `src/BepInEx/plugins/2026-12-21_PrincessRedirector_IL_Audit.md`
+  - `ImaterialC/XUAT-for-Priconne` (`master` @ `06dbb0c2b08315a8944ae25dcd04eff5e7d103f3` / `priconne/sandbox` @ `fa98d9185ae023674a25925ca3132d7649de7212`): `docs/audits/2026-12-21_PrincessRedirector_IL_Audit.md`
 - **Temuan kunci terverifikasi (SHA-256 `c58bcd8828ffead9a318693b2bfedcaeefdaba1a758b5718e0be14d719b266a1`, `12,800 B`):**
   1. **Tidak ada filter `storydata` di kode IL & tidak menggunakan `XUnity.ResourceRedirector.dll`:** Plugin memasang Harmony prefix langsung ke `Cute.AssetManager.BuildAssetLocalCachePath(string _directory, string _filename, bool _isPreinAssetBundle, bool _isAssetNameOnly, bool _isSaveForDownload)` (`0604B0A2`) lalu mencari `Path.Combine(Settings.RedirectedResourcesPath, _filename)` sambil mengabaikan `_directory` dan 3 parameter boolean lainnya.
-  2. **Pengguna `AssetsTools.NET.dll` + `classdata.tpk` (beserta bug bawaan):** Saat kandidat file cocok, plugin membuka bundle lewat `AssetsTools.NET`, mengecek `targetPlatform != 5`, lalu menulis ulang file secara *in-place* ke platform 5 + LZ4. Terdapat bug *fallthrough* saat bundle gagal dibuka (tetap lanjut memproses objek null/parsial), ketergantungan tidak perlu ke `System.Windows.Forms`, serta log palsu `Hooks setup successfully` meski `PatchAll()` gagal.
+  2. **Pengguna tunggal `AssetsTools.NET.dll` + `classdata.tpk` (beserta bug bawaan):** Saat kandidat file cocok, plugin membuka bundle lewat `AssetsTools.NET`, mengecek `targetPlatform != 5`, lalu menulis ulang file secara *in-place* ke platform 5 + LZ4. Audit corpus 2.496 file membuktikan 2.492 story lama adalah Android (`13`), sedangkan 4 story Kururu terbaru dan seluruh bundle PC Unity 6 (`lipsyncothers_*`) sudah Win64 (`19`, `UnityVersion = "0.0.0"`), sehingga syarat `!= 5` keliru memicu rewrite pada setiap bundle modern. Terdapat juga bug *fallthrough* saat bundle gagal dibuka, ketergantungan tidak perlu ke `System.Windows.Forms`, serta log palsu `Hooks setup successfully` meski `PatchAll()` gagal.
   3. **Tiga patch non-redirection tersembunyi yang wajib dipertahankan:**
      - `SanitizeStory` (postfix `Elements.Parser.ConvertBinaryToCommandList`): remap argumen `191511 -> 118011`, `191811 -> 118111`, dan hapus escape `\"` -> `"` pada arg 0 untuk command `1`, `6`, `11`, `32` (serta arg 1 untuk command `6`).
      - `ForceStorySkipFontSize` (prefix `Elements.PartsDialogStorySkip.InitializeParam`): set `storyDetailLabel.fontSize = 17` saat mode terjemahan aktif.
      - `LoadAutoTL` (postfix `AutoTranslationPlugin.Initialize`): membaca status `_isInTranslatedMode`.
 
 ### 1.2 Target Aset Darurat (P0-B — TERKUNCI)
-- **Target utama non-`storydata`:** Teks berbasis TextMesh / dialog lipsync yang tertanam pada manifest **`lipsyncothers2_assetmanifest`** (yang sudah dapat dipecah & diekstrak oleh proyek **Kyouka**).
+- **Target utama non-`storydata`:** Bundle dialog pada manifest **`lipsyncothers2_assetmanifest`** (yang sudah dapat dipecah & diekstrak oleh proyek **Kyouka**, berisi `MonoBehaviour` `Elements.LipSyncOthersData`).
 - **Format entri manifest (terverifikasi dari `lipsyncothers2_assetmanifest`):**
   - Contoh konkret: `a/lipsyncothers_lipsync_love_1413.unity3d,2d70dfe64181d8d4af8dcbe783b0a314,8c4b28f0ece159b6,tutorial2,4325,`
   - Keluarga bundle dalam manifest ini menggunakan prefix path `a/lipsyncothers_lipsync_<kategori>_<id>.unity3d` (termasuk `love`, `home`, `gacha`, `lose`, `rarity`, `storyeventtop`, `storyeventsub`, `speciallogin`, `speciallose`, `album`, `arenatop`, `caravancoinshop`, `clan`, `clanbattle`, `coop`, `minigame*`, `mission`, `shop`, `voteresult`, dll.).
-- **Poin kritis yang perlu diverifikasi/ditangani oleh `PrincessRedirector` baru (P0-C):**
-  1. Menelusuri di runtime klien apakah `a/lipsyncothers_lipsync_*.unity3d` melewati `Cute.AssetManager.BuildAssetLocalCachePath` overload 5-arg (`0604B0A2`) atau overload saudara (`0604B0A1`, `0604B09B/0604B09C`, `0604B0A3`), serta apakah parameter `_filename` yang datang berupa nama logis (`lipsyncothers_lipsync_love_1413.unity3d`), path relatif (`a/lipsyncothers_lipsync_love_1413.unity3d`), atau nama hash cache (`2d70dfe64181d8d4af8dcbe783b0a314`).
-  2. Memastikan bundle hasil repack Kyouka (mis. `lipsyncothers_lipsync_love_1413.unity3d`) dapat di-swap secara aman tanpa dirusak oleh `AssetsTools.NET` *in-place rewrite* yang rapuh (hindari menulis ulang bila sudah platform 5 atau jika terjadi error load, tangani kegagalan dengan fallback bersih tanpa crash).
+- **Poin kritis yang ditangani `PrincessRedirector` baru (P0-C):**
+  1. Mem-hook keempat overload `Cute.AssetManager.BuildAssetLocalCachePath*` (dengan guard `!_isSaveForDownload && !_isAssetNameOnly` dan proteksi `Cute.AssetManager.DeleteFile`) + 2 hook diagnostik/CRC-guard opt-in pada `AssetBundle.LoadFromFile*`.
+  2. Meloloskan `TargetPlatform` `5` (Win32) dan `19` (Win64) secara *zero-rewrite* tanpa menyentuh disk, dan mengonversi bundle Android (`13`) secara atomik ke sidecar cache (`BepInEx/cache/PrincessRedirector/`).
   3. Menjaga kompatibilitas 100% (*Zero-Breaking*) dengan seluruh `storydata_*.unity3d` flat eksisting, `SanitizeStory`, dan `ForceStorySkipFontSize`.
 
 ---
@@ -45,7 +45,7 @@ Repo `ImaterialC/XUAT-for-Priconne` (branch kerja aktif: **`priconne/sandbox`**)
 
 1. **Tahan terhadap update game:** Menghilangkan ketergantungan pada DLL hasil modifikasi tanpa source code dan mengisolasi seluruh hook internal `Elements.*` agar perubahan patch Cygames mudah didiagnosis dan diperbaiki dalam hitungan menit.
 2. **Sesuai ekosistem Priconne:** Membuang target/loader yang tidak relevan dengan Priconne JP 64-bit IL2CPP, sambil **mempertahankan** fitur yang benar-benar dipakai pengguna (termasuk dukungan MTL).
-3. **Mudah diaudit (Observability-first):** Menyediakan diagnostik bawaan untuk melacak status hook saat startup serta menelusuri alur transformasi teks/aset dan rule mana yang menang saat runtime (mengurangi kebutuhan bongkar CIL manual).
+3. **Mudah diaudit (Observability-first):** Menyediakan diagnostik bawaan untuk melacak status hook saat startup serta menelusuri alur transformasi teks/aset dan rule mana yang menang saat runtime, lengkap dengan atribusi plugin/modul yang jelas pada setiap warning/error di console dan log.
 4. **Menyatukan dan memodernisasi sistem Image Swap:** Menyelesaikan bug hash bergantung vendor GPU, masalah tekstur tidak ter-dump, glitch tekstur besar, dan kolisi nama agar mekanisme fallback ad-hoc dapat digantikan secara bersih.
 5. **Kompatibilitas penuh dengan struktur aset & skrip eksisting:** Perubahan di framework tidak boleh merusak struktur file atau skrip eksternal yang sudah berjalan di `PriconneRe-TL`.
 
@@ -86,13 +86,13 @@ Repo `ImaterialC/XUAT-for-Priconne` (branch kerja aktif: **`priconne/sandbox`**)
 
 | Komponen | Lokasi di `PriconneRe-TL` | Status Audit IL | Prioritas & Rencana Migrasi |
 | :--- | :--- | :--- | :--- |
-| **`PrincessRedirector.dll`** (`12,800 B`) | `plugins/` | **SELESAI** (`2026-12-21_PrincessRedirector_IL_Audit.md`) | **P0 (AKTIF):** Bangun pengganti open-source di `priconne/sandbox` untuk `storydata` + `lipsyncothers2_assetmanifest` (`lipsyncothers_lipsync_*.unity3d`), pertahankan `SanitizeStory` & `ForceStorySkipFontSize` |
+| **`PrincessRedirector.dll`** (`12,800 B`) | `plugins/` | **SELESAI** (`2026-12-21_PrincessRedirector_IL_Audit.md`) | **P0 (AKTIF):** Bangun pengganti open-source di `priconne/sandbox` untuk `storydata` + `lipsyncothers2_assetmanifest` (`lipsyncothers_lipsync_*.unity3d`), dukung subfolder arsip bebas + aturan duplikat first-wins + warning informatif, pertahankan `SanitizeStory` & `ForceStorySkipFontSize` |
 | `XUnity.AutoTranslator.*` (`5.6.1.0`) | `plugins/XUnity.AutoTranslator/` | Core `5.6.1.0` terverifikasi sebagian (`M-SKILL-01`) | Diganti build resmi dari `XUAT-for-Priconne` (`5.6.4+`) |
 | `XUnity.ResourceRedirector.*` | `plugins/XUnity.ResourceRedirector/` | Upstream (`2.1.0.0`) | Diganti build dari `XUAT-for-Priconne` |
 | `PriconneTLFixup.dll` (`1.7.0.0`) | `plugins/` | **Sudah diaudit IL** (`README_PLUGINS_RUNTIME.md`) | Dipecah ke **Core Pipeline** (color-code repair, trim, toggle) & **GameAdapter** (skill popup, skill bubble, monster detail, `TextMesh` wrap, story/title newline) |
 | `PriconneSkillTLFixup.dll` (`1.3.0.0`) | `plugins/` | **Sudah diaudit IL** (`README_PLUGINS_RUNTIME.md` & `M-SKILL-01`) | Diserap langsung ke **Core** (pre-lookup normalizer deterministik pengganti nested call, token resolver `{playername}` resmi, null-check langsung di `ResizeUI`) |
 | `AlphaSwap.dll` + `local.alphaswap.cfg` | `plugins/` & `config/` | **Belum diaudit IL** | Audit IL setelah P0; target jangka panjang dipensiunkan setelah sistem hash & dump tekstur di Core diperbaiki (lihat Bagian 6) |
-| `AssetsTools.NET.dll` + `classdata.tpk` | `plugins/` | **Pemanggil terverifikasi:** `PrincessRedirector.dll` (`v2.0.0.0`) | Kelola versi secara eksplisit; audit apakah ada plugin lain yang juga memakainya |
+| `AssetsTools.NET.dll` + `classdata.tpk` | `plugins/` | **Pemanggil tunggal terverifikasi:** `PrincessRedirector.dll` (`v2.0.0.0`) | Upgrade ke `AssetsTools.NET 3.0.0` (tanpa `classdata.tpk` untuk pass-through & header rewrite) |
 | `PrincessDumper.dll` | `core/` | **Belum diaudit IL** | Audit fungsinya terhadap BepInEx 6 IL2CPP modern |
 | `IMGUIModule.Il2Cpp.CoreCLR.Patcher.dll` & `Initializer.Preloader.dll` | `patchers/` | **Belum diaudit IL** | Audit kebutuhan dan kompatibilitasnya pada BepInEx 6 |
 
@@ -146,17 +146,23 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
 
 ---
 
-## 7. Catatan & Kendala `RedirectedResources` (Story & AssetBundle Swap)
+## 7. Kebijakan `RedirectedResources` (Subfolder Bebas, Resolusi Duplikat & Logging)
 
-- **Kondisi saat ini di `PriconneRe-TL`:**
-  - Seluruh berkas bundle story terjemahan (`storydata_2009099.unity3d`, dll.) diletakkan **flat dalam satu folder** (`BepInEx/Translation/en/RedirectedResources/`), sementara file asli di struktur game/CDN adalah `2009099.unity3d` di dalam folder `storydata` (dengan nama bundle flat `storydata_2009099.unity3d`).
-  - Dari audit IL `PrincessRedirector.dll`, penyebab struktur wajib flat adalah `Path.Combine(Settings.RedirectedResourcesPath, _filename)` yang mengabaikan parameter `_directory`. Ribuan file akhirnya menumpuk di satu folder seperti raw CDN dan menyulitkan audit manual (saat ini dibantu lewat `!!Index.md`).
-- **Aturan keselamatan (Zero-Breaking Policy):**
-  - **Jangan merusak skrip atau struktur lama.** Dukungan struktur flat `RedirectedResources/<nama_bundle>.unity3d` dan pemakaian `!!Index.md` harus tetap bekerja 100% apa adanya.
-  - **Target `PrincessRedirector` baru (P0-C):**
-    1. Mendukung **`storydata` + `lipsyncothers_lipsync_*.unity3d`** (serta bundle lain secara umum lewat mekanisme resolusi path yang jelas).
-    2. Mendukung indeks startup rekursif **opsional (opt-in & backwards-compatible)** untuk subfolder agar audit lebih bersih tanpa merusak skrip lama, dengan deteksi keras bila ada nama bundle duplikat.
-    3. Menyediakan log diagnostik (startup health report & trace opt-in saat `Cute.AssetManager` atau bundle loader dipanggil).
+- **Kebutuhan pengarsipan fan-translation (Keputusan Maintainer 2026-12-22):**
+  - Maintainer mengelompokkan aset berdasarkan **sumber terjemahan** (bukan struktur folder CDN), misalnya:
+    - `RedirectedResources/Global/storydata_2005010.unity3d`
+    - `RedirectedResources/Manual/storydata_2005012.unity3d`
+    - `RedirectedResources/Auto/storydata_2005011.unity3d`
+  - **Aturan nama file vs nama folder:** Nama *folder* bebas dikarang (termasuk bersarang), namun **nama file tetap harus mengikuti nama bundle yang diminta game** (mis. `storydata_2005011.unity3d`, `lipsyncothers_lipsync_love_1413.unity3d`) agar tidak ambigu antar kategori aset.
+- **Aturan kompatibilitas & pemindaian (Zero-Breaking):**
+  - Struktur flat eksisting (`RedirectedResources/storydata_*.unity3d`) dan `!!Index.md` tetap bekerja 100%.
+  - **Indeks subfolder rekursif aktif secara default (`EnableRecursiveSubfolderIndex = true`)** agar folder arsip kustom (`Global/`, `Manual/`, `Auto/`, dll.) langsung bekerja tanpa perlu konfigurasi manual.
+- **Aturan resolusi duplikat (Non-Fatal, First-Wins + Warning):**
+  - Jika dua atau lebih direktori berisi nama file bundle yang sama, **JANGAN error atau membuang keduanya**.
+  - **Ambil satu pemenang paling atas secara deterministik** (mendukung urutan prioritas folder yang dapat dikonfigurasi seperti `Manual, Global, Auto`, dengan fallback deterministik root -> urutan alfabetis bila tidak dikonfigurasi) dan **abaikan file duplikat sisanya**.
+  - **Cetak `WARN` informatif ke console & log BepInEx** yang jelas menampilkan sumber plugin & modul (mis. `[PrincessRedirector:Index]`), nama file yang duplikat, path mana yang **dipakai (`USED`)**, dan seluruh path mana yang **diabaikan (`IGNORED`)**.
+- **Aturan atribusi log error & kegagalan:**
+  - Setiap pesan warning/error/failure di console dan log wajib membawa identitas plugin + sub-modul + konteks aksi (mis. `[PrincessRedirector:BundleNormalizer]`, `[PrincessRedirector:AssetManagerHook]`, `[PrincessRedirector:DeleteGuard]`, `[PrincessRedirector:StorySanitizer]`) beserta path file dan fallback yang diambil agar akar masalah langsung terlacak tanpa menebak plugin mana yang bermasalah.
 
 ---
 
@@ -171,7 +177,7 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
    - Satu tempat khusus untuk semua integrasi `Assembly-CSharp` Priconne (Asset/Bundle Redirector, Skill Popup, Skill Bubble, Monster Detail, PlayerName hook, Texture/Atlas hook).
    - **Registrasi defensif per modul:** Jika update Cygames mengubah 1 signature method, hanya modul terkait yang masuk status `DEGRADED` sementara modul terjemahan lainnya tetap hidup.
 3. **`PriconneTL.Diagnostics` (Audit Bug Built-In)**
-   - **Startup Health Report:** Mencatat versi game, versi Unity, hash assembly, status setiap modul/hook (`OK` / `MISSING_TYPE` / `SIGNATURE_MISMATCH` / `DEGRADED`), serta deteksi konflik/duplikat di `RedirectedResources` dan kamus.
+   - **Startup Health Report:** Mencatat versi game, versi Unity, hash assembly, status setiap modul/hook (`OK` / `MISSING_TYPE` / `SIGNATURE_MISMATCH` / `DEGRADED`), serta laporan duplikat (`USED` vs `IGNORED`) di `RedirectedResources` dan kamus.
    - **Opt-In Runtime Tracer:** Melacak `GameObjectPath` → `RawText` → `NormalizedKey` → `CacheHit/Miss` → `WinningRule (File:Baris)` → `Sumber (Lokal vs MTL)` → `FinalOutput`, serta pelacakan tekstur & asset redirection (`_directory`, `_filename`, overload, status swap).
    - **Unit Test CI:** Menguji normalisasi, prioritas regex, perbaikan tag warna, resolusi path redirector, dan hashing tekstur offline secara otomatis via `dotnet test`.
 
@@ -180,9 +186,9 @@ Saat ini `PriconneRe-TL` menggunakan 4 mekanisme image swap yang saling menambal
 ## 9. Roadmap Bertahap
 
 - **Prioritas 0 (DARURAT — AKTIF SEKARANG) — `PrincessRedirector` Baru & `lipsyncothers2_assetmanifest`:**
-  - `P0-A`: Audit IL statis `PrincessRedirector.dll` (**SELESAI**, disimpan di `PriconneRe-TL/src/BepInEx/plugins/` & `XUAT-for-Priconne/docs/audits/`).
-  - `P0-B`: Kunci target non-`storydata` (**SELESAI**: `lipsyncothers2_assetmanifest`, contoh `a/lipsyncothers_lipsync_love_1413.unity3d`).
-  - `P0-C`: Desain (`Plan` mode, `Tier 4 / Smart Agent`) & implementasi `PrincessRedirector` baru di `priconne/sandbox`, uji nyata di game (`storydata` lama + `lipsyncothers_lipsync_love_1413.unity3d`).
+  - `P0-A`: Audit IL statis `PrincessRedirector.dll` + sensus 2.496 bundle & cache lokal (**SELESAI**, tersimpan permanen di `PriconneRe-TL/src/BepInEx/plugins/` & `XUAT-for-Priconne/docs/audits/`).
+  - `P0-B`: Kunci target non-`storydata` (`lipsyncothers2_assetmanifest`) + kebijakan subfolder arsip bebas & duplikat first-wins (**SELESAI**).
+  - `P0-C`: Revisi ringkas Plan P0-C (subfolder aktif default + duplikat first-wins + atribusi log modul) lalu implementasi `PrincessRedirector` baru di `priconne/sandbox` dan uji nyata di game (`storydata` lama + `lipsyncothers_lipsync_love_1005/1413.unity3d`).
 - **Fase 0B — Audit IL Sisa Binary & Investigasi Texture Hashing:**
   - Audit IL `AlphaSwap.dll`, `PrincessDumper.dll`, `Initializer.Preloader.dll`, `IMGUIModule.Il2Cpp.CoreCLR.Patcher.dll` (simpan hasil audit langsung di `PriconneRe-TL/src/BepInEx/plugins/` atau folder biner terkait + `XUAT-for-Priconne/docs/audits/`).
   - Bedah `ImageHooks.cs`, `ComponentExtensions.cs`, dan `XUnity.TextureHashGenerator` untuk merancang metode hash lintas-GPU yang bisa direproduksi offline dari CDN.
