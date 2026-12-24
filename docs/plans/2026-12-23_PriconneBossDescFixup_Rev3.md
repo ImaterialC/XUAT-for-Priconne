@@ -77,3 +77,11 @@ Setelah pemeriksaan lolos, khusus TakeOverVerified lepaskan hanya empat pasangan
 - **Korpus terpisah.** Pindahkan literal yang masih diperlukan, cakup nama Shadow di luar panel dan variasi TP, lalu periksa ekspor Mimi termasuk override bulanan. Penghapusan MobsRegex.txt dan ShadowRegex.txt menunggu bukti cakupan.
 
 Verifikasi saat ini terbatas pada berkas, source dan IL. Belum ada implementasi, build atau pengujian client. Kredit untuk Dakari atas target hook dan layout awal, serta Cornelia atas pemisahan plugin, lookup, diagnostik dan integrasi Mimi.
+
+## Rev 3.1
+
+Pada [sesi Observe Rev 3](https://github.com/ImaterialC/A/blob/483aa902618f3c544416256811fe75ceaa97d1da/XUAT-for-Priconne/Plans/2026-12-24_PriconneBossDescFixup_Rev3_1_LiveObserve_Fix_Plan.md), frame 1831 mencatat 17 plate, SetText yang cocok, lalu callback pada label yang sama dengan urutan `match=False` dan `match=True`. Keduanya membawa `behaviour=0`. Pemeriksaan lama yang hanya menerima `Default` akan melewatkan lookup aktif.
+
+- **Koeksistensi callback.** IL XUAT 5.6.1.0 menunjukkan konstruktor membiarkan nilai Int32 di 0. Loop hanya lanjut pada Default (1) di IL_0041–0047. Sebelum menyaring label, panggil `ResetBehaviour()` hanya untuk 0 agar callback berikutnya tetap mendapat giliran saat plugin melewatkan teks. Ini satu pengecualian terhadap Observe pasif. Log tetap mencatat nilai masuk dan Observe tidak melakukan lookup atau override. Nilai 2, 3 dan nilai tak dikenal dibiarkan utuh.
+- **Mode aktif.** Hanya nilai masuk 0 atau 1 dengan label dan teks asli yang cocok boleh memakai hasil cache. Layer2 tetap wajib lengkap. Jika hasil masih mengandung `{{`, batalkan override dengan trace singkat. Hanya teks yang cocok menandai callback sudah terlihat. Panel yang belum siap boleh menunggu saat controller belum aktif dan dilepas setelah 10 frame, termasuk dalam Observe.
+- **TakeOverVerified.** IL PriconneTLFixup dan metadata BepInEx setempat mengonfirmasi versi `1.7.0`, owner dan empat signature `static void` yang sudah diperiksa. Pemeriksaan identitas dan inventaris patch tetap berlaku. Langkah berikutnya adalah uji client dengan `Mode = TakeOverVerified` dan `TraceMonsterDetails = true`, dimulai dengan empat Unpatch dan empat Patch.

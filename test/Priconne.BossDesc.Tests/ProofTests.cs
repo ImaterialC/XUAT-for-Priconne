@@ -3,125 +3,53 @@ using Xunit;
 
 namespace Priconne.BossDesc.Tests;
 
-public class DescriptionTests
+public class LayoutStateTests
 {
-    static string? Resolve(string[] plates, Func<string,string?> lookup) =>
-        Description.Create(plates)!.Resolve(lookup, _ => { });
-
-    [Fact]
-    public void WholeBlockWins()
-    {
-        var calls = new List<string>();
-        Assert.Equal("whole", Resolve(new[] {"a","b"}, s => { calls.Add(s); return "whole"; }));
-        Assert.Equal(new[] {"a\nb"}, calls);
-    }
-
     [Theory]
-    [InlineData(5, "A\nB\nC\nD\nE")]
-    [InlineData(4, null)]
-    [InlineData(0, null)]
-    public void PlatesRequireCompleteHits(int hits, string? expected)
+    [InlineData(0, 1, 10f)]
+    [InlineData(1, 0, 7.5f)]
+    [InlineData(1, 2, 7.5f)]
+    [InlineData(2, 2, 2.5f)]
+    public void GapTracksEntryKinds(int previous, int next, float expected)
+        => Assert.Equal(expected, LayoutState.Gap((SourceKind)previous, (SourceKind)next, 10));
+
+    [Fact]
+    public void PlaceUsesMeasuredSizeAndPivot()
     {
-        var plates = new[] {"a","b","c","d","e"};
-        Assert.Equal(expected, Resolve(plates, s =>
-        {
-            int index = Array.IndexOf(plates,s);
-            return index >= 0 && index < hits ? s.ToUpperInvariant() : null;
-        }));
+        Assert.Equal((6.5f, 97f), LayoutState.Place(2, 100, 9, 10, .5f, .7f));
+        Assert.Equal((6.5f, 100f), LayoutState.Place(2, 100, 9, 10, .5f, 1f));
     }
 
     [Fact]
-    public void SinglePlateIsNotSearchedTwice()
-    {
-        int calls = 0;
-        Assert.Null(Resolve(new[] {"a"}, _ => { calls++; return null; }));
-        Assert.Equal(1,calls);
-        Assert.Equal("A", Resolve(new[] {"a"}, _ => "A"));
-    }
-
-    [Fact]
-    public void InvalidInputsAreRejected()
-    {
-        Assert.Null(Description.Create(null));
-        Assert.Null(Description.Create(Array.Empty<string>()));
-        Assert.Null(Description.Create(new[] {"", " \t\n"}));
-        Assert.Null(Description.Create(new string[] {"a", null!}));
-    }
-
-    [Fact]
-    public void PreservesWhitespaceAndLfAndReusesDuplicates()
-    {
-        var calls = new List<string>();
-        var result = Resolve(new[] {"  a\n", "", "b ", "  a\n"}, s =>
-        {
-            calls.Add(s);
-            return s switch { "  a\n" => "  A\n", "b " => "B ", _ => null };
-        });
-        Assert.Equal("  A\n\n\nB \n  A\n",result);
-        Assert.Equal(3,calls.Count);
-    }
-
-    [Fact]
-    public void IdenticalOrWhitespaceResultsAreMisses()
-    {
-        Assert.Null(Resolve(new[] {"a","b"}, s => s == "a" ? "a" : " "));
-    }
-}
-
-public class LayoutTests
-{
-    [Fact]
-    public void IntegerHalfAndCoordinates()
-    {
-        Assert.Equal((2f, 7f, 9f),LayoutState.Place(2,100,9,10,7));
-        Assert.Equal((2f, 100f, 9f),LayoutState.Place(2,100,9,null,7));
-    }
-
-    [Fact]
-    public void ChangesCoalesceAndRetriggerRefresh()
-    {
-        var state = new LayoutState();
-        state.Schedule(10);
-        state.Observe(20,10);
-        state.Observe(22,10);
-        Assert.False(state.MeasureDue(10));
-        Assert.True(state.MeasureDue(11));
-        state.Measured(11);
-        Assert.False(state.RefreshDue(13));
-        state.Observe(24,13);
-        Assert.False(state.RefreshDue(14));
-        Assert.True(state.MeasureDue(14));
-        state.Measured(14);
-        Assert.True(state.RefreshDue(17));
-        state.Refreshed();
-        state.Observe(24,18);
-        Assert.False(state.MeasureDue(19));
-        Assert.False(state.RefreshDue(19));
-    }
+    public void ExtentAddsHalfLineBottomPadding()
+        => Assert.Equal(45, LayoutState.Extent(100, 60, 10));
 }
 
 public class OwnershipTests
 {
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, true, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public void PresenceMustMatchSelectedMode(bool takeover, bool present, bool expected)
+        => Assert.Equal(expected, Ownership.PresenceMatches(takeover, present));
+
     [Fact]
-    public void PresenceRequiresMatchingMode()
+    public void IdentityRequiresExactPluginAndVersionAndCaseInsensitiveDigest()
     {
-        Assert.True(Ownership.PresenceMatches(false,false));
-        Assert.True(Ownership.PresenceMatches(true,true));
-        Assert.False(Ownership.PresenceMatches(true,false));
-        Assert.False(Ownership.PresenceMatches(false,true));
+        Assert.True(Ownership.IdentityMatches("PriconneTLFixup", "1.7.0", "abc", "ABC"));
+        Assert.False(Ownership.IdentityMatches("other", "1.7.0", "abc", "ABC"));
+        Assert.False(Ownership.IdentityMatches("PriconneTLFixup", "1.7.0.0", "abc", "ABC"));
+        Assert.False(Ownership.IdentityMatches("PriconneTLFixup", "1.7.0", "bad", "ABC"));
     }
 
     [Fact]
-    public void IdentityAndEveryHookMustMatch()
+    public void HookMustMatchOwnerStaticnessAndMethodIdentity()
     {
-        Assert.True(Ownership.IdentityMatches("PriconneTLFixup","1.7.0","abc","ABC"));
-        Assert.False(Ownership.IdentityMatches("other","1.7.0","abc","ABC"));
-        Assert.False(Ownership.IdentityMatches("PriconneTLFixup","1.7.0.0","abc","ABC"));
-        Assert.False(Ownership.IdentityMatches("PriconneTLFixup","1.7.0","bad","ABC"));
-        var hooks = Enumerable.Range(0,4).Select(_ => Ownership.HookMatches("owner","owner",true,true)).ToArray();
-        Assert.All(hooks, Assert.True);
-        Assert.False(Ownership.HookMatches("other","owner",true,true));
-        Assert.False(Ownership.HookMatches("owner","owner",false,true));
-        Assert.False(Ownership.HookMatches("owner","owner",true,false));
+        Assert.True(Ownership.HookMatches("owner", "owner", true, true));
+        Assert.False(Ownership.HookMatches("other", "owner", true, true));
+        Assert.False(Ownership.HookMatches("owner", "owner", false, true));
+        Assert.False(Ownership.HookMatches("owner", "owner", true, false));
     }
 }

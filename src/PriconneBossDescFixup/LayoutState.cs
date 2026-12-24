@@ -1,26 +1,19 @@
 namespace PriconneBossDescFixup;
 
-internal sealed class LayoutState
+internal enum SourceKind { Comment, BossSkill, ShadowSkill }
+
+internal sealed record Entry(SourceKind Kind,string Text,int SourceId,int? DispOrder = null,
+    bool HasSyntheticBullet = false);
+
+internal static class LayoutState
 {
-    int height = -1, measure = -1, drag = -1;
-    public static float PositionY(float anchorY, int height) => anchorY - height / 2;
-    public static (float X, float Y, float Z) Place(float x, float y, float z, float? anchorY, int height) =>
-        (x, anchorY.HasValue ? PositionY(anchorY.Value, height) : y, z);
-    public void Schedule(int now) { measure = now + 1; drag = -1; }
-    public void Observe(int currentHeight, int now)
-    {
-        if (height == currentHeight) return;
-        height = currentHeight;
-        if (measure < 0) measure = now + 1;
-        drag = -1;
-    }
-    public bool MeasureDue(int now)
-    {
-        if (measure < 0 || now < measure) return false;
-        measure = -1;
-        return true;
-    }
-    public void Measured(int now) => drag = now + 3;
-    public bool RefreshDue(int now) => drag >= 0 && now >= drag;
-    public void Refreshed() => drag = -1;
+    public static float Gap(SourceKind previous,SourceKind next,float line) =>
+        line * (previous == SourceKind.Comment ? 1f :
+            previous == SourceKind.ShadowSkill && next == SourceKind.ShadowSkill ? .25f : .75f);
+
+    public static (float X,float Y) Place(float left,float top,int width,int height,float pivotX,float pivotY)
+        => (left + width*pivotX, top - height*(1-pivotY));
+
+    public static int Extent(float top,float bottom,float line) =>
+        checked((int)Math.Ceiling(top-bottom + line*.5f));
 }

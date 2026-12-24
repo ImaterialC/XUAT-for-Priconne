@@ -18,7 +18,6 @@ public sealed partial class Plugin : BasePlugin
     const string Owner = "com.github.kevga.priconnetlfixup";
     const string Digest = "81935febcf3682ac580504cbf95a96319a1420723c684f626115c1b3b53ff1c6";
     static Plugin? active;
-    internal Bridge Translator = null!;
     Mode mode;
     bool trace;
     internal bool Passive => mode == Mode.Observe;
@@ -36,14 +35,16 @@ public sealed partial class Plugin : BasePlugin
     public override void Load()
     {
         mode = Config.Bind("General","Mode",Mode.Disabled,"Restart after changing mode.").Value;
-        trace = Config.Bind("General","TraceMonsterDetails",false,"Trace plate boundaries and cache results.").Value || Passive;
-        if (mode == Mode.Disabled || !Enum.IsDefined(typeof(Mode),mode)) return;
-        // Run after all plugins have loaded and XUAT has initialized.
-        FrameDriver.Startup = Install;
+        trace = Config.Bind("General","TraceMonsterDetails",false,"Trace native monster detail boundaries.").Value;
+        Log.LogInfo($"Rev 4 mode={mode} TraceMonsterDetails={trace}");
+        if (mode == Mode.Disabled) return;
+        if (!Enum.IsDefined(typeof(Mode),mode)) { Log.LogWarning("CONFLICT unknown mode"); return; }
+        if (Passive && !trace) return;
+        FrameDriver.Startup = Passive ? () => new Observer(this).Install() : Install;
         AddComponent<FrameDriver>();
     }
 
-    record Hook(MethodInfo Target,string Old,Type[] Args,string? Before,string? After);
+    record Hook(MethodInfo Target,string Old,Type[] Args,string? Before,string? After,string? Final = null);
     static Type Game(string type) => Type.GetType(type + ", Assembly-CSharp",true)!;
     static MethodInfo Exact(Type type,string name,params Type[] args)
     {
@@ -63,21 +64,23 @@ public sealed partial class Plugin : BasePlugin
             var controller = Game("Elements.PartsMonsterDetailTextController");
             var plate = Game("Elements.PartsMonsterDetailTextPlate");
             var dialog = Game("Elements.PartsDialogMonsterDetail");
-            Hook[] hooks = {
+            var hooks = new List<Hook> {
                 new(Exact(controller,"Initialize",typeof(Strings),typeof(int),typeof(int),Game("Elements.PartsEnemyTag+TagUnitInfo")),
-                    "SkillDescriptionPatch",new[]{typeof(Strings).MakeByRefType()},nameof(Begin),null),
+                    "SkillDescriptionPatch",new[]{typeof(Strings).MakeByRefType()},nameof(Begin),nameof(Initialized),nameof(EndInitialize)),
                 new(Exact(plate,"SetText",typeof(string)),"MonsterDetailOverflowPatch",new[]{plate},nameof(BindLabel),nameof(AfterSet)),
                 new(Exact(dialog,"InitializeParam",Game("Elements.ParamDialogCommonAbstract")),
-                    "MonsterDetailScrollContainerPatch",new[]{dialog},null,nameof(Opened)),
-                new(Exact(dialog,"OnDestroy"),"MonsterDetailScrollContainerPatch2",Type.EmptyTypes,null,nameof(Closed))
+                    "MonsterDetailScrollContainerPatch",new[]{dialog},nameof(EnterSource),null,nameof(LeaveSource)),
+                new(Exact(dialog,"OnDestroy"),"MonsterDetailScrollContainerPatch2",Type.EmptyTypes,nameof(Closed),null)
             };
-            BindLayout(plate,dialog);
-            Translator = new Bridge();
+            initialize = hooks[0].Target;
+            AddCaptureHooks(hooks,dialog);
+            AddLayoutHooks(hooks,plate,controller);
+            BindLayout(plate,controller,dialog);
             var plugins = IL2CPPChainloader.Instance.Plugins;
             plugins.TryGetValue("PriconneTLFixup",out var legacy);
             bool takeover = mode == Mode.TakeOverVerified;
             Assembly? assembly = null;
-            if (!Passive && !Ownership.PresenceMatches(takeover, legacy != null)) throw new InvalidOperationException("Legacy presence mismatch");
+            if (!Ownership.PresenceMatches(takeover, legacy != null)) throw new InvalidOperationException("Legacy presence mismatch");
             if (takeover)
             {
                 if (!Ownership.IdentityMatches(legacy!.Metadata.GUID,
@@ -90,11 +93,11 @@ public sealed partial class Plugin : BasePlugin
             foreach (var h in hooks)
             {
                 if (h.Target.IsStatic) throw new InvalidOperationException(h.Target.Name);
-                if (Passive) continue;
                 var info = Harmony.GetPatchInfo(h.Target);
                 int count = info == null ? 0 : info.Prefixes.Count + info.Postfixes.Count + info.Transpilers.Count + info.Finalizers.Count + info.ILManipulators.Count;
-                if (count != (takeover ? 1 : 0)) throw new InvalidOperationException($"Unexpected patches on {h.Target}");
-                if (!takeover) continue;
+                bool remove = takeover && h.Old.Length != 0;
+                if (count != (remove ? 1 : 0)) throw new InvalidOperationException($"Unexpected patches on {h.Target}");
+                if (!remove) continue;
                 bool prefix = h.Before == nameof(Begin);
                 var patch = (prefix ? info!.Prefixes : info!.Postfixes).Single();
                 var expected = Exact(assembly!.GetType("PriconneTLFixup.Patches."+h.Old,true)!,
@@ -104,7 +107,9 @@ public sealed partial class Plugin : BasePlugin
                 removals.Add(h.Target,expected);
             }
             var harmony = new Harmony("imaterialc.priconne.bossdesc");
-            Translator.Register();
+            HarmonyMethod? Patch(string? name) => name == null ? null :
+                new HarmonyMethod(AccessTools.Method(typeof(Plugin),name) ?? throw new MissingMethodException(name));
+            var ready = hooks.Select(h=>(h.Target,Before:Patch(h.Before),After:Patch(h.After),Final:Patch(h.Final))).ToArray();
             started = true;
             void Execute(string name,Action action)
             {
@@ -116,11 +121,9 @@ public sealed partial class Plugin : BasePlugin
             int index = 0;
             foreach (var (target,old) in removals)
                 Execute($"{++index} Unpatch {target.DeclaringType}.{target.Name} {old.DeclaringType}.{old.Name}",()=>harmony.Unpatch(target,old));
-            HarmonyMethod? Patch(string? name) => name == null ? null :
-                new HarmonyMethod(AccessTools.Method(typeof(Plugin),name)){before = new[]{Owner}};
-            foreach (var h in hooks)
-                Execute($"{++index} Patch {h.Target.DeclaringType}.{h.Target.Name} {h.Before} {h.After}",
-                    ()=>harmony.Patch(h.Target,Patch(h.Before),Patch(h.After)));
+            foreach (var h in ready)
+                Execute($"{++index} Patch {h.Target.DeclaringType}.{h.Target.Name}",
+                    ()=>harmony.Patch(h.Target,h.Before,h.After,finalizer:h.Final));
             active = this;
             Log.LogInfo($"Active {mode}");
         }
@@ -130,26 +133,6 @@ public sealed partial class Plugin : BasePlugin
         }
     }
 
-    static void Begin(Component __instance,ref Strings __0)
-    {
-        var list = __0;
-        Run(p => {
-            p.Retire(__instance);
-            if (list == null || list.Count == 0) return;
-            var rows = new string[list.Count];
-            for (int i=0;i<rows.Length;i++) if ((rows[i]=list[i]) == null) return;
-            var text = Description.Create(rows);
-            if (text == null) return;
-            p.Track(__instance,text);
-            if (!p.Passive && rows.Length > 1)
-            {
-                var merged = new Strings();
-                merged.Add(text.Original);
-                list = merged;
-            }
-        });
-        __0 = list;
-    }
 }
 
 public sealed class FrameDriver : MonoBehaviour
@@ -164,5 +147,3 @@ public sealed class FrameDriver : MonoBehaviour
         Plugin.Run(p=>p.Tick());
     }
 }
-
-
