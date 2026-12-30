@@ -27,10 +27,11 @@ public sealed partial class Plugin
     }
 
     static T Get<T>(object target,string name) => (T)Property(target.GetType(),name).GetValue(target)!;
-    static void Set(object target,string name,object value) => Property(target.GetType(),name).SetValue(target,value);
+    static void Set(object target,string name,object? value) => Property(target.GetType(),name).SetValue(target,value);
     static object At(object list,int index) => Property(list.GetType(),"Item").GetValue(list,new object[]{index})!;
 
     Type labelType = null!;
+    static int noneTextId;
     object translator = null!, resize = null!;
     MethodInfo ignore = null!, process = null!, setSize = null!, invalidate = null!, updateBars = null!, restrict = null!, move = null!;
 
@@ -43,6 +44,7 @@ public sealed partial class Plugin
         if (labelType != Game("Elements.CustomUILabel")) throw new InvalidOperationException("Unexpected label type");
         Require(labelType,"strTextId","curTextId","mPivot","mHeight","mWidth","mFontSize","mFinalFontSize",
             "mSpacingY","effectiveSpacingY","mShouldBeProcessed","leftAnchor","rightAnchor","topAnchor","bottomAnchor");
+        noneTextId = Convert.ToInt32(Enum.Parse(Property(labelType,"curTextId").PropertyType,"NONE"));
         foreach (var name in new[]{"width","height","text","multiLine","maxLineCount","overflowMethod","autoResizeBoxCollider"})
             if (!Property(labelType,name).CanWrite) throw new MissingMemberException(labelType.Name,name);
         var overflow = Property(labelType,"overflowMethod").PropertyType;
@@ -70,6 +72,34 @@ public sealed partial class Plugin
             ?? throw new MissingMethodException("IgnoreTextComponent");
     }
 
+    // The plate serializes strTextId="NONE". curTextId is not serialized and can still
+    // be zero before initialization. A real ID in either field can replace the assigned text.
+    static void CheckTextId(Component label,string phase)
+    {
+        if (!label) throw new InvalidOperationException($"{phase} label=<missing>");
+        var key = Get<string?>(label,"strTextId");
+        var id = Get<object>(label,"curTextId");
+        int value = Convert.ToInt32(id);
+        bool valid = (string.IsNullOrEmpty(key) || key == "NONE") && (value == 0 || value == noneTextId);
+        if (valid && active?.trace != true) return;
+        string serialized = key == null ? "<null>" : $"\"{key}\"";
+        string detail = $"{phase} {label.name} label={label.Pointer} strTextId={serialized} curTextId={id} ({value})";
+        if (!valid)
+            throw new InvalidOperationException($"{detail}, expected empty or NONE and 0 or NONE ({noneTextId})");
+        active?.Trace(detail);
+    }
+
+    static string Identity(Component? component) =>
+        component != null ? $"{component.name}@{component.Pointer}" : "<missing>";
+
+    static void CheckGeometry(Component label)
+    {
+        var pivot = Get<object>(label,"mPivot");
+        var scale = label.transform.localScale;
+        if (pivot.ToString() != "Center" || scale != new Vector3(1,1,1))
+            throw new InvalidOperationException($"{Identity(label)} mPivot={pivot} localScale=({scale.x:R},{scale.y:R},{scale.z:R}), expected Center (1,1,1)");
+    }
+
     sealed class Physical
     {
         public readonly Component Plate,Label;
@@ -84,32 +114,62 @@ public sealed partial class Plugin
 
         public Physical(Component plate,Component label)
         {
+            if (!label) throw new InvalidOperationException($"{Identity(plate)} detailText=<missing>");
             Plate = plate;
             Label = label;
             Parent = label.transform.parent;
+            if (!Parent) throw new InvalidOperationException($"{Identity(label)} parent=<missing>");
             Position = label.transform.localPosition;
             Width = Get<int>(label,"mWidth");
             Height = Get<int>(label,"mHeight");
             Limit = Get<int>(label,"maxLineCount");
             Multiline = Get<bool>(label,"multiLine");
             Overflow = Get<object>(label,"overflowMethod");
-            if (Width != 520 || Height != 28 || Position.x != -10 || Position.y != 0 ||
-                Get<int>(label,"mFontSize") != 20 || Get<int>(label,"mSpacingY") != 3 ||
-                Limit != 0 || Overflow.ToString() != "ShrinkContent" || Get<bool>(label,"autoResizeBoxCollider") ||
-                label.name != "DetailLabel" || Parent.name != "TextPlate" || label.transform.childCount != 0 ||
-                !string.IsNullOrEmpty(Get<string?>(label,"strTextId")) || Convert.ToInt32(Get<object>(label,"curTextId")) != 0)
-                throw new InvalidOperationException("Unverified DetailLabel baseline or text ID");
+            CheckTextId(label,"SetText baseline");
+            CheckGeometry(label);
+            var failures = new List<string>();
+            void Expect(string field,object? actual,object expected)
+            {
+                if (!Equals(actual,expected)) failures.Add($"{field}={actual} (expected {expected})");
+            }
+            Expect("name",label.name,"DetailLabel");
+            Expect("parent.name",Parent.name,"TextPlate");
+            Expect("childCount",label.transform.childCount,0);
+            Expect("mWidth",Width,520);
+            Expect("mHeight",Height,28);
+            Expect("localPosition.x",Position.x,-10f);
+            Expect("localPosition.y",Position.y,0f);
+            Expect("mFontSize",Get<int>(label,"mFontSize"),20);
+            Expect("mSpacingY",Get<int>(label,"mSpacingY"),3);
+            Expect("maxLineCount",Limit,0);
+            Expect("overflowMethod",Overflow.ToString(),"ShrinkContent");
+            Expect("autoResizeBoxCollider",Get<bool>(label,"autoResizeBoxCollider"),false);
             foreach (var side in new[]{"leftAnchor","rightAnchor","topAnchor","bottomAnchor"})
-                if (Get<Transform?>(Get<object>(label,side),"target") != null)
-                    throw new InvalidOperationException("Anchored DetailLabel");
+            {
+                var anchor = Get<object?>(label,side);
+                if (anchor == null) { failures.Add($"{side}=null"); continue; }
+                var target = Get<Transform?>(anchor,"target");
+                if (target) failures.Add($"{side}.target={Identity(target)} (expected null)");
+            }
+            if (failures.Count != 0)
+                throw new InvalidOperationException($"{Identity(label)} baseline: "+string.Join(", ",failures));
         }
 
         public void Validate()
         {
-            if (!Plate || !Parent || !Label || Label.transform.parent != Parent ||
-                Get<Component>(Plate,"detailText") != Label || !Parent.IsChildOf(Plate.transform) ||
-                Get<int>(Label,"mWidth") != Width)
-                throw new InvalidOperationException("Physical label or viewport changed");
+            if (!Plate || !Parent || !Label)
+                throw new InvalidOperationException($"plate={Identity(Plate)} parent={Identity(Parent)} label={Identity(Label)}");
+            var current = Get<Component>(Plate,"detailText");
+            if (current != Label)
+                throw new InvalidOperationException($"plate.detailText={Identity(current)} expected {Identity(Label)}");
+            var parent = Label.transform.parent;
+            bool child = Parent.IsChildOf(Plate.transform);
+            if (parent != Parent || !child)
+                throw new InvalidOperationException($"label.parent={Identity(parent)} expected {Identity(Parent)} "+
+                    $"under plate={Identity(Plate)}, IsChildOf={child}");
+            int width = Get<int>(Label,"mWidth");
+            if (width != Width)
+                throw new InvalidOperationException($"{Identity(Label)} mWidth={width} expected {Width}");
         }
     }
 
@@ -124,8 +184,9 @@ public sealed partial class Plugin
 
     static bool Changed(Physical stack,Component label)
     {
-        if (!label || label.transform.parent != stack.Parent || !label.gameObject.activeSelf)
-            throw new InvalidOperationException("Detached or inactive row");
+        if (!label) throw new InvalidOperationException($"row=<missing> parent={Identity(stack.Parent)}");
+        if (label.transform.parent != stack.Parent || !label.gameObject.activeSelf)
+            throw new InvalidOperationException($"{Identity(label)} parent={Identity(label.transform.parent)} expected {Identity(stack.Parent)}, activeSelf={label.gameObject.activeSelf}");
         return Get<bool>(label,"mShouldBeProcessed") ||
             !stack.Samples.TryGetValue(label.Pointer,out var prior) || prior != Sample(label);
     }
@@ -169,11 +230,22 @@ public sealed partial class Plugin
             {
                 var entry = entries[i];
                 var body = Clone(stack,staging.transform,entry.Text,false,entry.HasSyntheticBullet);
-                var marker = entry.HasSyntheticBullet ? Clone(stack,staging.transform,"・",true,false) : null;
+                var marker = entry.HasSyntheticBullet ? Clone(stack,staging.transform,shadowBulletSymbol,true,false) : null;
                 stack.Rows.Add(new(body,marker,entry));
                 Trace($"entry={i} source={entry.Kind}/{entry.SourceId} order={entry.DispOrder} label={body.Pointer}");
             }
-            foreach (var go in stack.Owned) go.SetActive(true);
+            // Awake/OnEnable run native code. Recheck the ID after activation without
+            // rewriting the body, which XUAT may already have translated synchronously.
+            void Activate(Component label)
+            {
+                label.gameObject.SetActive(true);
+                CheckTextId(label,"Activated");
+            }
+            for (int i=1;i<stack.Rows.Count;i++)
+            {
+                Activate(stack.Rows[i].Body);
+                if (stack.Rows[i].Marker is { } marker) Activate(marker);
+            }
         }
         finally { UObject.Destroy(staging); }
     }
@@ -182,17 +254,22 @@ public sealed partial class Plugin
     {
         var go = UObject.Instantiate((UObject)stack.Label.gameObject,staging,false).Cast<GameObject>();
         stack.Owned.Add(go);
+        if (go.activeInHierarchy)
+            throw new InvalidOperationException($"Clone {go.name} activeInHierarchy=True under staging={Identity(staging)}");
         go.SetActive(false);
         var proxy = go.GetComponent(Il2CppType.From(labelType));
+        if (!proxy) throw new InvalidOperationException($"Clone {go.name} {labelType.Name}=<missing>");
         var label = (Component)Activator.CreateInstance(labelType,proxy.Pointer)!;
+        CheckTextId(label,"Staged");
         foreach (var part in label.GetComponents(Il2CppType.From(typeof(Component))))
         {
+            if (!part) throw new InvalidOperationException($"Clone {go.name} component=<missing>");
             if (part.Pointer == label.Pointer || part.Pointer == go.transform.Pointer) continue;
             string type = part.GetIl2CppType().FullName;
             if (type == "UIDragScrollView") part.Cast<Behaviour>().enabled = false;
             else if (type == "UnityEngine.BoxCollider")
                 Set(Activator.CreateInstance(Type.GetType(type+", UnityEngine.PhysicsModule",true)!,part.Pointer)!,"enabled",false);
-            else throw new InvalidOperationException("Unexpected template component "+type);
+            else throw new InvalidOperationException($"Clone {go.name} unexpected component={type}");
         }
         Set(label,"autoResizeBoxCollider",false);
         go.name = marker ? "ShadowBullet" : "DetailLabel";
@@ -222,10 +299,13 @@ public sealed partial class Plugin
     void AttachScroll(Binding b)
     {
         var content = Get<Component>(b.Controller,"curUIScrollContent");
+        if (!content) throw new InvalidOperationException("curUIScrollContent=<missing>");
         var wrap = Get<Component>(content,"curUIWrapContent");
         var view = Get<Behaviour>(content,"curUIScrollView");
-        if (wrap.GetIl2CppType().FullName != "UIWrapVariableContent")
-            throw new InvalidOperationException("Unverified wrap mode");
+        if (!view) throw new InvalidOperationException("curUIScrollView=<missing>");
+        string wrapType = wrap ? wrap.GetIl2CppType().FullName : "<missing>";
+        if (wrapType != "UIWrapVariableContent")
+            throw new InvalidOperationException($"curUIWrapContent={wrapType} expected UIWrapVariableContent");
         b.Content = content;
         b.Cull = Get<bool>(wrap,"cullContent");
         b.Enabled = view.enabled;
@@ -242,14 +322,16 @@ public sealed partial class Plugin
         {
             var stack = b.Stack!;
             stack.Validate();
-            if (!b.View || !b.Wrap || !b.Content || !stack.Plate.transform.IsChildOf(b.Controller.transform))
-                throw new InvalidOperationException("Detached scroll or plate");
+            bool child = stack.Plate.transform.IsChildOf(b.Controller.transform);
+            if (!b.View || !b.Wrap || !b.Content || !child)
+                throw new InvalidOperationException($"view={Identity(b.View)} wrap={Identity(b.Wrap)} "+
+                    $"content={Identity(b.Content)} plate={Identity(stack.Plate)} IsChildOf(controller)={child}");
             if (!b.View!.enabled) b.View.enabled = true;
             if (Get<bool>(b.Wrap!,"cullContent")) Set(b.Wrap!,"cullContent",false);
             if (b.Settle == 0 && b.Extent > 0 && !stack.Rows.Any(row=>
                 Changed(stack,row.Body) || (row.Marker is { } marker && Changed(stack,marker))))
             {
-                if (b.Clamp) Refresh(b,stack,b.Extent);
+                if (b.Clamp || b.Bar?.Hidden == true) Refresh(b,stack,b.Extent);
                 return;
             }
             float top = stack.Position.y+stack.Height*.5f;
@@ -286,13 +368,13 @@ public sealed partial class Plugin
 
     int Measure(Component label,int width,bool settle)
     {
-        if (!label || Get<object>(label,"mPivot").ToString() != "Center" ||
-            label.transform.localScale != new Vector3(1,1,1))
-            throw new InvalidOperationException("Unexpected label geometry");
+        if (!label) throw new InvalidOperationException($"Measure label=<missing> requested width={width}");
+        CheckGeometry(label);
         if (Configure(label,width) || settle || Get<bool>(label,"mShouldBeProcessed"))
             process.Invoke(label,null);
         int height = Get<int>(label,"mHeight");
-        if (height <= 0) throw new InvalidOperationException("Invalid label height");
+        if (height <= 0)
+            throw new InvalidOperationException($"{Identity(label)} mHeight={height} expected positive, requested width={width}");
         return height;
     }
 
@@ -312,21 +394,30 @@ public sealed partial class Plugin
         var view = b.View!;
         bool Valid() => bindings.Contains(b) && b.Stack == stack && b.Failure == null;
         if (!Valid()) return;
-        if (extent != b.Extent)
+        bool resized = extent != b.Extent;
+        if (resized)
         {
             int old = b.Extent;
             b.Extent = extent;
             b.Clamp |= old == 0 || extent < old;
             var panel = Get<Component>(b.Content!,"curUIPanel");
             float offset = Get<Vector2>(panel,"mClipOffset").y;
+            TraceScrollBar(b,"before SetVariableItemSize");
             setSize.Invoke(b.Content,new object[]{b.Index,(float)extent});
             if (!Valid()) return;
             float delta = Get<Vector2>(panel,"mClipOffset").y-offset;
             if (old != 0 && delta != 0) move.Invoke(view,new object[]{new Vector3(0,delta,0)});
             invalidate.Invoke(view,null);
-            updateBars.Invoke(view,new object[]{true});
-            if (Valid() && Get<bool>(b.Wrap!,"cullContent")) Set(b.Wrap!,"cullContent",false);
             Trace($"TEXT index={b.Index} height={extent} previous={old}");
+        }
+        if (!Valid()) return;
+        bool visibilityChanged = SyncScrollBar(b);
+        if (!Valid()) return;
+        if (resized || visibilityChanged)
+        {
+            updateBars.Invoke(view,new object[]{true});
+            if (Valid()) TraceScrollBar(b,"after UpdateScrollbars");
+            if (Valid() && Get<bool>(b.Wrap!,"cullContent")) Set(b.Wrap!,"cullContent",false);
         }
         if (Valid() && b.Clamp && !Get<bool>(view,"isDragging"))
         {

@@ -20,6 +20,8 @@ public sealed partial class Plugin : BasePlugin
     static Plugin? active;
     Mode mode;
     bool trace;
+    const string DefaultShadowBullet = "►";
+    string shadowBulletSymbol = DefaultShadowBullet;
     internal bool Passive => mode == Mode.Observe;
     internal void Trace(string s)
     {
@@ -36,6 +38,9 @@ public sealed partial class Plugin : BasePlugin
     {
         mode = Config.Bind("General","Mode",Mode.Disabled,"Restart after changing mode.").Value;
         trace = Config.Bind("General","TraceMonsterDetails",false,"Trace native monster detail boundaries.").Value;
+        var symbol = Config.Bind("General","ShadowBulletSymbol",DefaultShadowBullet,
+            "Hanging marker for Shadow skills only (e.g. ►, •, ・). Blank uses ►. Restart after changing.").Value;
+        shadowBulletSymbol = string.IsNullOrWhiteSpace(symbol) ? DefaultShadowBullet : symbol.Trim();
         Log.LogInfo($"Rev 4 mode={mode} TraceMonsterDetails={trace}");
         if (mode == Mode.Disabled) return;
         if (!Enum.IsDefined(typeof(Mode),mode)) { Log.LogWarning("CONFLICT unknown mode"); return; }

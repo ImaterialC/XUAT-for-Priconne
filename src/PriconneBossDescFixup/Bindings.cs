@@ -20,6 +20,8 @@ public sealed partial class Plugin
         public Physical? Stack;
         public Component? Content,Wrap;
         public Behaviour? View;
+        public ScrollBarState? Bar;
+        public bool SkipBar;
         public bool Cull,Enabled,Initializing = true,Busy,Suspended,Clamp;
         public int Index = -1,Extent,Settle,LastFrame = -1;
         public string? Failure;
@@ -83,8 +85,11 @@ public sealed partial class Plugin
     {
         if (__state is not { } b) return;
         Run(p=>p.Guard(b,()=>{
-            if (b.Stack == null || b.Suspended || b.Index != TextIndex(b))
-                throw new InvalidOperationException("No synchronous TEXT binding");
+            if (b.Stack == null || b.Suspended)
+                throw new InvalidOperationException($"TEXT label={Identity(b.Stack?.Label)} suspended={b.Suspended} index={b.Index}");
+            int index = TextIndex(b);
+            if (b.Index != index)
+                throw new InvalidOperationException($"TEXT index={b.Index} expected {index}");
             p.AttachScroll(b);
             p.Reflow(b);
         }));
@@ -101,12 +106,20 @@ public sealed partial class Plugin
     {
         var infos = Get<object>(b.Controller,"plateInfos");
         int count = Get<int>(infos,"Count");
-        if (count < 1 || Get<object>(At(infos,count-1),"PlateType").ToString() != "TEXT" ||
-            Get<string>(At(infos,count-1),"Text") != b.Entries[0].Text)
-            throw new InvalidOperationException("Unexpected terminal TEXT slot");
+        if (count < 1) throw new InvalidOperationException($"plateInfos.Count={count} expected terminal TEXT");
+        var last = At(infos,count-1);
+        var type = Get<object>(last,"PlateType");
+        if (type.ToString() != "TEXT")
+            throw new InvalidOperationException($"plateInfos[{count-1}].PlateType={type} expected TEXT");
+        var text = Get<string?>(last,"Text");
+        if (text != b.Entries[0].Text)
+            throw new InvalidOperationException($"plateInfos[{count-1}].Text differs from comment, length={text?.Length} expected {b.Entries[0].Text.Length}");
         for (int i=0;i<count-1;i++)
-            if (Get<object>(At(infos,i),"PlateType").ToString() is not ("HEADER" or "ENEMY_TAG"))
-                throw new InvalidOperationException("Unexpected plate before TEXT");
+        {
+            var before = Get<object>(At(infos,i),"PlateType");
+            if (before.ToString() is not ("HEADER" or "ENEMY_TAG"))
+                throw new InvalidOperationException($"plateInfos[{i}].PlateType={before} expected HEADER or ENEMY_TAG");
+        }
         return count-1;
     }
 
@@ -129,7 +142,8 @@ public sealed partial class Plugin
             if (b == null) return;
             cycle.Owner = b;
             p.Guard(b,()=>{
-                if (Get<int>(__0,"Length") != 1) throw new InvalidOperationException("Unexpected plate array");
+                int length = Get<int>(__0,"Length");
+                if (length != 1) throw new InvalidOperationException($"callback plate array Length={length} expected 1");
                 cycle.Plate = ((Il2CppObjectBase)At(__0,0)).Pointer;
             });
         });
@@ -142,7 +156,8 @@ public sealed partial class Plugin
         if (__state.Owner is not { } b) return;
         if (__exception != null || (__state.Index == b.Index && !__state.Bound) ||
             (b.Suspended && b.Stack?.Plate.Pointer == __state.Plate))
-            b.Failure ??= "Interrupted or unmatched TEXT callback";
+            b.Failure ??= $"TEXT callback index={__state.Index} TEXT index={b.Index} plate={__state.Plate} "+
+                $"bound={__state.Bound} suspended={b.Suspended} exception={__exception?.Message ?? "<none>"}";
     }
 
     static void BindLabel(Component __instance,string __0,out Binding? __state)
@@ -152,20 +167,23 @@ public sealed partial class Plugin
         {
             Run(p=>{
                 var bound = p.bindings.Find(x=>x.Stack?.Plate == __instance);
-                if (bound != null) bound.Failure ??= "SetText outside observed callback";
+                if (bound != null) bound.Failure ??= $"SetText plate={__instance.Pointer} callback owner=<missing>";
             });
             return;
         }
         __state = b;
         Run(p=>p.Guard(b,()=>{
-            if (cycle.Plate != __instance.Pointer || cycle.Index != TextIndex(b) ||
-                __0 != b.Entries[0].Text || !__instance.transform.IsChildOf(b.Controller.transform))
-                throw new InvalidOperationException("Unverified TEXT bind");
+            int index = TextIndex(b);
+            bool child = __instance.transform.IsChildOf(b.Controller.transform);
+            if (cycle.Plate != __instance.Pointer || cycle.Index != index || __0 != b.Entries[0].Text || !child)
+                throw new InvalidOperationException($"SetText plate={__instance.Pointer} expected {cycle.Plate}, "+
+                    $"index={cycle.Index} expected {index}, textMatchesComment={__0 == b.Entries[0].Text}, IsChildOf(controller)={child}");
             b.Index = cycle.Index;
             var label = Get<Component>(__instance,"detailText");
             if (b.Stack is { } old && (old.Plate != __instance || old.Label != label))
                 p.Release(b);
-            b.Stack ??= new Physical(__instance,label);
+            if (b.Stack == null) b.Stack = new Physical(__instance,label);
+            else CheckTextId(label,"SetText rebind");
             b.Stack.Validate();
             b.Suspended = false;
         }));
@@ -176,6 +194,7 @@ public sealed partial class Plugin
         if (__state is not { } b) return;
         Run(p=>p.Guard(b,()=>{
             var stack = b.Stack!;
+            CheckTextId(stack.Label,"SetText postfix");
             if (stack.Rows.Count == 0) p.CreateRows(stack,b.Entries);
             b.Suspended = false;
             if (callback != null) callback.Bound = true;
@@ -209,6 +228,7 @@ public sealed partial class Plugin
     void Retire(Binding b)
     {
         if (!bindings.Remove(b)) return;
+        b.Bar?.Restore();
         Release(b);
         if (b.Wrap) Run(_=>Set(b.Wrap!,"cullContent",b.Cull));
         if (b.View) Run(_=>b.View!.enabled = b.Enabled);
@@ -223,7 +243,8 @@ public sealed partial class Plugin
             if (!b.Dialog || !b.Controller) { Retire(b); continue; }
             Guard(b,()=>{
                 if (b.Stack == null || b.Suspended || !b.Stack.Plate || !b.Stack.Plate.gameObject.activeSelf)
-                    throw new InvalidOperationException("Lost terminal TEXT plate");
+                    throw new InvalidOperationException($"TEXT plate={Identity(b.Stack?.Plate)} suspended={b.Suspended} "+
+                        $"activeSelf={(b.Stack != null && b.Stack.Plate ? b.Stack.Plate.gameObject.activeSelf.ToString() : "<missing>")}");
                 Reflow(b);
             });
             if (b.Failure == null || !bindings.Contains(b)) continue;
